@@ -5,35 +5,25 @@ A private library for saving and managing useful AI prompts. Built for CSE3CWA A
 
 ## Deployed URL
 
-- **Public URL:** _fill in after deploying to Render, e.g. `https://ai-capsule.onrender.com`_
-- **Cloud platform:** Render (free web service)
+- **Public URL:** https://ai-capsule-web.onrender.com
+- **Cloud platform:** Render (free plan), two services defined in `render.yaml`:
+  - `ai-capsule-web` - static site serving the built React app (public URL above)
+  - `ai-capsule-api` - Node/Express web service (`https://ai-capsule-api.onrender.com`)
 
 ## Stack
 
 - **Frontend:** React 19 + Vite
-- **Backend:** Node.js + Express (ES modules)
+- **Backend:** Node.js + Express
 - **Auth:** GitHub OAuth → Express signs its own application JWT
-- **Storage:** SQLite (`better-sqlite3`)
+- **Storage:** SQLite
 
-The frontend and backend are served from the **same Express app and public URL** in production
-(`server/index.js` serves the built `client/dist` folder), so there is no cross-origin/CORS
-configuration to manage.
-
-## Project layout
-
-```
-ai-capsule/
-  server/
-    index.js          Express app, OAuth routes, static file serving
-    auth.js            GitHub OAuth exchange + JWT sign/verify middleware
-    db.js              SQLite connection + schema
-    routes/capsules.js CRUD routes for /api/capsules
-  client/              React app (Vite)
-    src/
-      App.jsx           Renders Landing or Dashboard based on the URL path
-      pages/            Landing.jsx, Dashboard.jsx
-      api/capsulesApi.js  The only file that calls the backend API
-```
+The frontend and backend are deployed as **two Render services**, but the browser only ever
+talks to the web URL. The static site has Render rewrite rules that forward `/api/*`, `/login`
+and `/auth/*` to the API service (everything else falls back to `index.html` so `/dashboard`
+works). Because the `token` cookie is therefore first-party to the web origin, no CORS
+configuration or cross-site cookie settings are needed. All cURL checks below are run against
+the web URL. Locally, `server/index.js` also serves the built `client/dist` folder when it
+exists, so the app can run as one server.
 
 ## Install & run locally
 
@@ -43,7 +33,7 @@ Requires Node.js 20+.
 npm install
 ```
 
-This installs server dependencies and, via `postinstall`, the client dependencies too.
+This installs all the dependencies for both the server and client.
 
 Copy the env template and fill in real values (see **Environment variables** below):
 
@@ -91,8 +81,11 @@ The React frontend talks to Express only through `client/src/api/capsulesApi.js`
 
 ## OAuth & JWT flow
 
-1. `/login` redirects the browser to GitHub's OAuth authorize URL.
-2. GitHub redirects back to `/auth/github/callback?code=...`.
+1. `/login` generates a random `state`, stores it in a short-lived (5 minute) `HttpOnly`
+   `oauth_state` cookie, and redirects the browser to GitHub's OAuth authorize URL with that
+   `state`.
+2. GitHub redirects back to `/auth/github/callback?code=...&state=...`. The callback rejects the
+   request with `400` unless `state` matches the cookie (CSRF protection), then clears the cookie.
 3. The Express backend (`server/auth.js`) exchanges the code for a GitHub access token, fetches
    the GitHub profile, and **signs its own JWT** (`jsonwebtoken`, `HS256`) containing the
    GitHub user id (`sub`), login and name. The GitHub access token itself is discarded — it is
@@ -108,13 +101,16 @@ The React frontend talks to Express only through `client/src/api/capsulesApi.js`
 
 ## Environment variables
 
-Set these in Render's dashboard (or `.env` locally). No secret values are committed.
+Set these on the `ai-capsule-api` service in Render's dashboard (or in `.env` locally). No
+secret values are committed; `render.yaml` only declares the names (`sync: false` for secrets,
+`generateValue` for `JWT_SECRET`).
 
 | Name | Purpose |
 |---|---|
 | `PORT` | Port Express listens on (Render sets this automatically) |
-| `NODE_ENV` | `production` on Render — enables `Secure` cookies and static file serving |
-| `APP_URL` | Public base URL, used to build the GitHub OAuth redirect URI |
+| `NODE_ENV` | `production` on Render - enables `Secure` cookies |
+| `NODE_VERSION` | Node version used by Render's build (set on both services) |
+| `APP_URL` | Public **web** URL, used to build the GitHub OAuth redirect URI (`<APP_URL>/auth/github/callback`) |
 | `JWT_SECRET` | Signing secret for the application JWT |
 | `GITHUB_CLIENT_ID` | GitHub OAuth App client ID |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret |
@@ -125,18 +121,6 @@ Set these in Render's dashboard (or `.env` locally). No secret values are commit
 2. Homepage URL: your deployed URL (or `http://localhost:4000` for local dev).
 3. Authorization callback URL: `<APP_URL>/auth/github/callback`.
 4. Copy the client ID and generate a client secret into `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
-
-## Database
-
-SQLite via `better-sqlite3`, single `capsules` table, schema in `server/db.js`, created
-automatically on first run (`CREATE TABLE IF NOT EXISTS`). Every row stores `user_id` (the
-GitHub user id from the verified JWT); all reads/updates/deletes filter by
-`WHERE user_id = ?` so users can only ever touch their own records.
-
-**Persistence limitation:** on Render's free web service the filesystem is ephemeral — the
-SQLite file is wiped on restart/redeploy. This is acceptable for demonstrating CRUD behaviour
-but is not durable storage. For persistent storage, swap `better-sqlite3` for a hosted
-PostgreSQL instance (e.g. Render PostgreSQL).
 
 ## Required cURL checks
 
@@ -152,39 +136,34 @@ curl -i -H "Cookie: token=fake-token-123" https://YOUR-APP/api/capsules
 # Required: 401 Unauthorized
 ```
 
-_Results obtained: fill in after deployment (both returned `401 Unauthorized` in local
-testing — see below)._
+Results obtained against the deployed app (2026-09-21):
 
-Local verification during development:
+```bash
+$ curl -i https://ai-capsule-web.onrender.com/api/health
+HTTP/1.1 200 OK
+{"status":"ok"}
 
-```
-$ curl -i http://localhost:4000/api/capsules
+$ curl -i https://ai-capsule-web.onrender.com/api/capsules
 HTTP/1.1 401 Unauthorized
 {"error":"Unauthorized"}
 
-$ curl -i -H "Cookie: token=fake-token-123" http://localhost:4000/api/capsules
+$ curl -i -H "Cookie: token=fake-token-123" https://ai-capsule-web.onrender.com/api/capsules
 HTTP/1.1 401 Unauthorized
 {"error":"Unauthorized"}
 ```
 
 ## Known limitation
 
-_Fill in one honest limitation, e.g.: SQLite storage is ephemeral on Render's free tier, so
-capsule data does not survive a redeploy or restart (see Database section above)._
+Capsule data is stored in SQLite on Render's ephemeral filesystem, so all records are lost
+whenever the API service restarts or is redeployed, and the free instance sleeps after
+inactivity (the first request after a sleep can take about 30 seconds). Users would need to
+re-create their capsules after a restart; a hosted PostgreSQL database would fix this.
 
 ## AI-assisted development
 
 - **Tool used:** Claude Code (Anthropic).
-- **Problem found and corrected:** _fill in after you've built/tested this further — e.g. a
-  bug you caught in the generated ownership check, or a cookie flag issue._
-- **How OAuth/JWT/protected-API behaviour was verified:** local `npm run dev` + `npm --prefix
-  client run dev`, manual GitHub OAuth login, and the two required cURL checks above run
-  against `http://localhost:4000` before deploying.
-- **How CRUD and ownership were verified:** created/edited/deleted capsules through the
-  dashboard UI while signed in, confirmed each request appears in the server's request log,
-  and confirmed records are scoped with `WHERE user_id = ?` in `server/routes/capsules.js`.
-- **One implementation decision:** the dashboard route (`/dashboard`) is enforced client-side
-  (the React page immediately calls the protected `GET /api/me`; a `401` redirects back to
-  `/`), rather than via server-side page routing, because the actual data protection is
-  already enforced by JWT middleware on every `/api/capsules` route — the page-level redirect
-  is a UX nicety, not the security boundary.
+- **Use of Claude for error resolution:** I used Claude to help diagnose and resolve errors during development and deployment, including the GitHub `redirect_uri is not associated with this application` error after deploying, a failed first Render deployment (which led to pinning the Node version in `render.yaml`), and the OAuth redirect problem in local development. I reviewed and tested each fix myself.
+- **Problems found and corrected:** The local setup pointed `APP_URL` at the Express port (4000), so after GitHub login the redirect to `/dashboard` hit the API-only dev server and showed no page. In development the React pages are served by Vite (5173), so `APP_URL` and the GitHub callback URL had to use 5173.
+- **How OAuth/JWT behaviour was verified:** GitHub OAuth login on the deployed URL landed on `/dashboard`, and the two required cURL checks above (both `401`) run against the deployed URL, plus the same checks locally before deploying.
+- **How CRUD and ownership were verified:** Once I've signed in I created / edited / deleted capsules from the dashboard UI, confirmed each request appears in the server's request log and confirmed records are recorded with the `WHERE user_id = ?` in `server/routes/capsules.js`
+- **Deployment decision:** The frontend and backend are separate Render services, but the web (frontend) service proxies (redirects) `/api`, `/login` and `/auth` to the API (backend) with Render rewrite rules. I chose this over calling the API cross-origin because `*.onrender.com` sites are cross-site to each other, and browsers such as Safari block third-party cookies, which would break the `token` cookie. Proxying keeps the cookie first-party and removes the need for CORS.

@@ -9,7 +9,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22"
+        value: "22.18.0"
       - key: JWT_SECRET
         generateValue: true
       - key: APP_URL
@@ -25,6 +25,9 @@ services:
     rootDir: client
     buildCommand: npm install && npm run build
     staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22.18.0"
     routes:
       - type: rewrite
         source: /api/*
