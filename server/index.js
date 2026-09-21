@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cookieParser from "cookie-parser";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
@@ -64,8 +65,8 @@ app.post("/api/logout", (req, res) => {
 
 app.use("/api/capsules", requireAuth, capsulesRouter);
 
-if (isProd) {
-	const clientDist = path.join(__dirname, "..", "client", "dist");
+const clientDist = path.join(__dirname, "..", "client", "dist");
+if (isProd && fs.existsSync(clientDist)) {
 	app.use(express.static(clientDist));
 	app.get("*", (req, res) => res.sendFile(path.join(clientDist, "index.html")));
 } else {
